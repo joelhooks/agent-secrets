@@ -112,7 +112,9 @@ Examples:
 			}
 			// Wait for child to exit or force kill after 5 seconds
 			select {
-			case <-done:
+			case waitErr := <-done:
+				// The child exited after the forwarded signal; its status is not reported.
+				_ = waitErr
 			case <-time.After(5 * time.Second):
 				if command.Process != nil {
 					_ = command.Process.Kill()
