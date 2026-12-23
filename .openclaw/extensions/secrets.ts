@@ -110,18 +110,15 @@ export default function(api: any) {
   // Register: secrets_add - Add a new secret (optional, requires allowlist)
   api.registerTool({
     name: 'secrets_add',
-    description: 'Add a new secret to the encrypted store. Optionally specify a rotation command.',
+    description: 'Add a new secret to the encrypted store. Rotation commands are not accepted here; set those with the CLI.',
     parameters: Type.Object({
       name: Type.String({ description: 'Name for the secret' }),
-      value: Type.String({ description: 'The secret value to store' }),
-      rotate_via: Type.Optional(Type.String({ description: 'Command to run for auto-rotation' }))
+      value: Type.String({ description: 'The secret value to store' })
     }),
-    async execute(_id: string, params: { name: string; value: string; rotate_via?: string }) {
-      const args = ['add'];
-      if (params.rotate_via) {
-        args.push('--rotate-via', params.rotate_via);
-      }
-      args.push('--', params.name);
+    async execute(_id: string, params: { name: string; value: string }) {
+      // No rotate_via: the daemon runs that string at rotation time, so taking it from a tool call would hand
+      // the caller deferred command execution. Operators set rotation commands with the CLI directly.
+      const args = ['add', '--', params.name];
       // The value goes on stdin, never into argv or a shell string.
       await runCli(args, 'added', params.value);
       return { content: [{ type: 'text', text: 'Secret added successfully' }] };
