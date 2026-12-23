@@ -1,8 +1,5 @@
-import { exec } from 'child_process';
-import { promisify } from 'util';
+import { execFile } from 'child_process';
 import { Type } from '@sinclair/typebox';
-
-const execAsync = promisify(exec);
 
 interface PluginConfig {
   cli_path?: string;
@@ -26,13 +23,17 @@ export default function(api: any) {
   const defaultTTL = config.default_ttl || '1h';
   const clientPrefix = config.client_id_prefix || 'openclaw';
 
-  // Helper to run CLI commands
-  async function runCli(args: string): Promise<string> {
-    const { stdout, stderr } = await execAsync(`${cliPath} ${args}`);
-    if (stderr && !stderr.includes('Success')) {
-      throw new Error(stderr);
-    }
-    return stdout.trim();
+  // Run the CLI with an argument list, never a shell string, so tool parameters can't inject commands.
+  // A secret value goes on stdin, never argv. Positional names follow `--` so a leading '-' can't become a flag.
+  function runCli(args: string[], okMarker = 'Success', input?: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = execFile(cliPath, args, { shell: false, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) return reject(new Error(String(stderr || err.message)));
+        if (stderr && !String(stderr).includes(okMarker)) return reject(new Error(String(stderr)));
+        resolve(String(stdout).trim());
+      });
+      if (input !== undefined) child.stdin?.end(input);
+    });
   }
 
   // Register: secrets_lease - Get time-bounded credential access
@@ -47,7 +48,7 @@ export default function(api: any) {
     async execute(_id: string, params: { name: string; ttl?: string; client_id?: string }) {
       const ttl = params.ttl || defaultTTL;
       const clientId = params.client_id || `${clientPrefix}-${Date.now()}`;
-      const result = await runCli(`lease ${params.name} --ttl ${ttl} --client-id "${clientId}"`);
+      const result = await runCli(['lease', '--ttl', ttl, '--client-id', clientId, '--', params.name]);
       return { content: [{ type: 'text', text: result }] };
     }
   });
@@ -58,7 +59,7 @@ export default function(api: any) {
     description: 'Get the status of the secrets daemon, including active leases and secret count.',
     parameters: Type.Object({}),
     async execute() {
-      const result = await runCli('status');
+      const result = await runCli(['status']);
       return { content: [{ type: 'text', text: result }] };
     }
   });
@@ -71,7 +72,7 @@ export default function(api: any) {
       lease_id: Type.String({ description: 'The lease ID to revoke' })
     }),
     async execute(_id: string, params: { lease_id: string }) {
-      const result = await runCli(`revoke ${params.lease_id}`);
+      const result = await runCli(['revoke', '--', params.lease_id]);
       return { content: [{ type: 'text', text: result || 'Lease revoked successfully' }] };
     }
   });
@@ -87,7 +88,7 @@ export default function(api: any) {
       if (!params.confirm) {
         return { content: [{ type: 'text', text: 'Killswitch not activated. Set confirm: true to proceed.' }] };
       }
-      const result = await runCli('revoke --all');
+      const result = await runCli(['revoke', '--all']);
       return { content: [{ type: 'text', text: result || 'All leases revoked' }] };
     }
   }, { optional: true }); // Requires explicit allowlist
@@ -100,8 +101,8 @@ export default function(api: any) {
       tail: Type.Optional(Type.Number({ description: 'Number of recent entries to show', default: 50 }))
     }),
     async execute(_id: string, params: { tail?: number }) {
-      const tail = params.tail || 50;
-      const result = await runCli(`audit --tail ${tail}`);
+      const tail = Math.max(1, Math.min(10000, Math.trunc(Number(params.tail) || 50)));
+      const result = await runCli(['audit', '--tail', String(tail)]);
       return { content: [{ type: 'text', text: result }] };
     }
   });
@@ -116,15 +117,13 @@ export default function(api: any) {
       rotate_via: Type.Optional(Type.String({ description: 'Command to run for auto-rotation' }))
     }),
     async execute(_id: string, params: { name: string; value: string; rotate_via?: string }) {
-      let cmd = `add ${params.name}`;
+      const args = ['add'];
       if (params.rotate_via) {
-        cmd += ` --rotate-via "${params.rotate_via}"`;
+        args.push('--rotate-via', params.rotate_via);
       }
-      // Pipe value to stdin
-      const { stdout, stderr } = await execAsync(`echo "${params.value}" | ${cliPath} ${cmd}`);
-      if (stderr && !stderr.includes('added')) {
-        throw new Error(stderr);
-      }
+      args.push('--', params.name);
+      // The value goes on stdin, never into argv or a shell string.
+      await runCli(args, 'added', params.value);
       return { content: [{ type: 'text', text: 'Secret added successfully' }] };
     }
   }, { optional: true }); // Requires explicit allowlist
