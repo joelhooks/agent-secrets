@@ -331,7 +331,7 @@ func TestLeaseRunERawErrorGoesToStderrOnly(t *testing.T) {
 }
 
 // Fleet #527: a lease waits leaseDefaultTimeout seconds unless --timeout is given.
-func TestLeaseRunEDefaultTimeoutIsNineSeconds(t *testing.T) {
+func TestLeaseRunEDefaultTimeoutIsTwelveSeconds(t *testing.T) {
 	socket := startLeaseRPCServer(t, daemon.LeaseResult{LeaseID: "l", Value: "v", ExpiresAt: time.Now().Add(time.Hour)})
 	restore := setLeaseTestGlobals(socket)
 	defer restore()
@@ -344,7 +344,7 @@ func TestLeaseRunEDefaultTimeoutIsNineSeconds(t *testing.T) {
 			t.Fatalf("RunE failed: %v", err)
 		}
 	})
-	if timeoutSeconds != 9 {
-		t.Fatalf("expected a 9 s lease wait, got %d", timeoutSeconds)
+	if timeoutSeconds != leaseDefaultTimeout || leaseDefaultTimeout != 12 {
+		t.Fatalf("expected a 12 s lease wait, got %d", timeoutSeconds)
 	}
 }

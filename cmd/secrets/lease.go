@@ -12,8 +12,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// leaseDefaultTimeout is the lease's socket wait in seconds when --timeout isn't given (fleet #527: 5 s lost leases to audit-flush stalls).
-const leaseDefaultTimeout = 9
+// leaseDefaultTimeout is the lease's socket wait in seconds when --timeout isn't given (fleet #527: 5 s lost leases to audit-flush stalls; 12 s so Pi's 10 s key-command limit fires first and reuses its last good key).
+const leaseDefaultTimeout = 12
 
 var (
 	leaseTTL      string
