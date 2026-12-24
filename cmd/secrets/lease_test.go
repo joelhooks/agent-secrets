@@ -305,3 +305,46 @@ func captureLeaseStderr(t *testing.T, fn func()) string {
 	}
 	return string(out)
 }
+
+// Fleet #527: in raw mode an error must never reach stdout, where `$(secrets lease x)` would take it as the value.
+func TestLeaseRunERawErrorGoesToStderrOnly(t *testing.T) {
+	socket := startLeaseRPCErrorServer(t, -32000, "lease unavailable")
+	restore := setLeaseTestGlobals(socket)
+	defer restore()
+
+	var out string
+	var runErr error
+	errOut := captureLeaseStderr(t, func() {
+		out = captureLeaseStdout(t, func() {
+			runErr = leaseCmd.RunE(leaseCmd, []string{"github_token"})
+		})
+	})
+	if runErr == nil {
+		t.Fatalf("expected a failing exit")
+	}
+	if out != "" {
+		t.Fatalf("expected empty stdout in raw mode, got %q", out)
+	}
+	if !strings.Contains(errOut, "lease unavailable") {
+		t.Fatalf("expected the error JSON on stderr, got %q", errOut)
+	}
+}
+
+// Fleet #527: a lease waits leaseDefaultTimeout seconds unless --timeout is given.
+func TestLeaseRunEDefaultTimeoutIsNineSeconds(t *testing.T) {
+	socket := startLeaseRPCServer(t, daemon.LeaseResult{LeaseID: "l", Value: "v", ExpiresAt: time.Now().Add(time.Hour)})
+	restore := setLeaseTestGlobals(socket)
+	defer restore()
+	orig := timeoutSeconds
+	defer func() { timeoutSeconds = orig }()
+	timeoutSeconds = 5
+
+	_ = captureLeaseStdout(t, func() {
+		if err := leaseCmd.RunE(leaseCmd, []string{"github_token"}); err != nil {
+			t.Fatalf("RunE failed: %v", err)
+		}
+	})
+	if timeoutSeconds != 9 {
+		t.Fatalf("expected a 9 s lease wait, got %d", timeoutSeconds)
+	}
+}

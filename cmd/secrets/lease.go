@@ -12,6 +12,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// leaseDefaultTimeout is the lease's socket wait in seconds when --timeout isn't given (fleet #527: 5 s lost leases to audit-flush stalls).
+const leaseDefaultTimeout = 9
+
 var (
 	leaseTTL      string
 	leaseClientID string
@@ -41,6 +44,20 @@ Examples:
 			output.DeprecationWarning("WARNING: --raw is deprecated and now the default. Remove from scripts. Will be removed in v0.6.0")
 		}
 
+		// Fleet #527: errors never go to stdout in raw mode, where callers read stdout as the secret value.
+		fail := func(r output.Response) error {
+			if leaseJSON {
+				return output.PrintFail(r)
+			}
+			return output.PrintFailStderr(r)
+		}
+
+		// Fleet #527: the daemon's audit flush can stall a few seconds behind other disk writers.
+		// A lease waits up to leaseDefaultTimeout unless --timeout is given.
+		if f := cmd.Flag("timeout"); f == nil || !f.Changed {
+			timeoutSeconds = leaseDefaultTimeout
+		}
+
 		// Default client ID to hostname
 		if leaseClientID == "" {
 			hostname, err := os.Hostname()
@@ -67,25 +84,25 @@ Examples:
 					"Start the daemon: secrets serve &",
 					"secrets --help",
 				).WithContext("Socket path", socketPath)
-				return output.PrintFail(output.ErrorWithFix(commandName, userErr, "Start the daemon: secrets serve &"))
+				return fail(output.ErrorWithFix(commandName, userErr, "Start the daemon: secrets serve &"))
 			}
 			if strings.Contains(strings.ToLower(err.Error()), "secret not found") {
-				return output.PrintFail(output.ErrorWithFix(
+				return fail(output.ErrorWithFix(
 					commandName,
 					fmt.Errorf("failed to acquire lease: %w", err),
 					"Check available secrets: secrets status",
 				))
 			}
-			return output.PrintFail(output.Error(commandName, fmt.Errorf("failed to acquire lease: %w", err)))
+			return fail(output.Error(commandName, fmt.Errorf("failed to acquire lease: %w", err)))
 		}
 
 		var result daemon.LeaseResult
 		data, err := json.Marshal(resp.Result)
 		if err != nil {
-			return output.PrintFail(output.Error(commandName, fmt.Errorf("failed to parse response: %w", err)))
+			return fail(output.Error(commandName, fmt.Errorf("failed to parse response: %w", err)))
 		}
 		if err := json.Unmarshal(data, &result); err != nil {
-			return output.PrintFail(output.Error(commandName, fmt.Errorf("failed to parse result: %w", err)))
+			return fail(output.Error(commandName, fmt.Errorf("failed to parse result: %w", err)))
 		}
 
 		// Default behavior: output ONLY the secret value (for piping/substitution)

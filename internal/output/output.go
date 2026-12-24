@@ -158,6 +158,22 @@ func PrintFail(r Response) error {
 	return &ExitError{Code: code}
 }
 
+// PrintFailStderr is PrintFail with the JSON on stderr, for commands whose stdout is a raw value
+// (secrets lease): an error must never be read as the value.
+func PrintFailStderr(r Response) error {
+	r.Success = r.OK
+	enc := json.NewEncoder(os.Stderr)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(r); err != nil {
+		fmt.Fprintf(os.Stderr, "Error formatting output: %v\n", err)
+	}
+	code := r.ExitCode
+	if code == 0 {
+		code = types.ExitGenericError
+	}
+	return &ExitError{Code: code}
+}
+
 // Fatal prints an error response and exits with the appropriate exit code.
 func Fatal(r Response) {
 	Print(r)
